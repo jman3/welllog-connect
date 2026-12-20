@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<meta name="referrer" content="no-referrer" />
+<title>웰로그 연결</title>
+<style>
+  :root { --ink: #23201c; --soft: #6f685f; --line: #e4ded5; --paper: #f6f3ee; --card: #ffffff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    background: var(--paper); color: var(--ink); padding: 24px;
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; }
+  main { width: 100%; max-width: 380px; background: var(--card); border-radius: 22px; padding: 28px 24px 24px;
+    box-shadow: 0 1px 2px rgba(35, 32, 28, 0.06), 0 8px 24px rgba(35, 32, 28, 0.06); }
+  .mark { width: 44px; height: 44px; border-radius: 12px; background: var(--ink); position: relative; overflow: hidden; margin-bottom: 18px; }
+  .mark::before { content: ""; position: absolute; left: -20%; right: -20%; top: 58%; height: 120%; border-radius: 50%; background: #f4efe6; }
+  .mark::after { content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: #f4efe6; left: 18px; top: 13px; }
+  h1 { font-size: 21px; line-height: 1.4; margin: 0 0 8px; font-weight: 700; letter-spacing: -0.01em; }
+  p { margin: 0 0 16px; color: var(--soft); font-size: 15px; }
+  ul { list-style: none; margin: 0 0 22px; padding: 0; border-top: 1px solid var(--line); }
+  li { padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+  li.no { color: var(--soft); }
+  label { display: block; font-size: 13px; color: var(--soft); margin: 0 0 6px; }
+  input { width: 100%; font: inherit; color: var(--ink); background: var(--paper); border: 1px solid transparent;
+    border-radius: 12px; padding: 12px 14px; margin: 0 0 14px; caret-color: var(--ink); }
+  input:focus { outline: none; border-color: var(--ink); background: #fff; }
+  button { width: 100%; font: inherit; font-weight: 600; border: 0; border-radius: 14px; padding: 14px; cursor: pointer; }
+  button.main { background: var(--ink); color: #fff; }
+  button.plain { background: transparent; color: var(--soft); margin-top: 6px; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .who { font-size: 13px; color: var(--soft); margin: 14px 0 0; text-align: center; }
+  .who button { width: auto; padding: 0; margin: 0 0 0 6px; background: none; color: var(--ink); font-weight: 600; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+  .problem { color: var(--ink); font-weight: 600; font-size: 14px; margin: -4px 0 14px; min-height: 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div class="mark" aria-hidden="true"></div>
+
+  <section id="wait">
+    <h1>확인하고 있어요</h1>
+    <p>잠시만 기다려 주세요.</p>
+  </section>
+
+  <section id="login" hidden>
+    <h1>웰로그에 로그인해 주세요</h1>
+    <p>앱의 설정에서 계정에 로그인할 때 쓴 이메일과 비밀번호예요.</p>
+    <form id="login-form">
+      <label for="email">이메일</label>
+      <input id="email" type="email" inputmode="email" autocomplete="username" required />
+      <label for="password">비밀번호</label>
+      <input id="password" type="password" autocomplete="current-password" required />
+      <div class="problem" id="login-problem" role="alert"></div>
+      <button class="main" type="submit">로그인</button>
+    </form>
+  </section>
+
+  <section id="consent" hidden>
+    <h1>Claude에 웰로그를 연결할까요?</h1>
+    <p id="consent-who"></p>
+    <ul>
+      <li>최근 14일의 루틴과 단백질 기록을 읽어요</li>
+      <li>단백질을 적고 루틴을 체크해요</li>
+      <li class="no">기록을 고치거나 지우지는 못해요</li>
+    </ul>
+    <div class="problem" id="consent-problem" role="alert"></div>
+    <button class="main" id="approve" type="button">허락</button>
+    <button class="plain" id="deny" type="button">거절</button>
+    <div class="who"><span id="account"></span><button id="switch" type="button">다른 계정</button></div>
+  </section>
+
+  <section id="stop" hidden>
+    <h1 id="stop-title">연결할 수 없어요</h1>
+    <p id="stop-text"></p>
+  </section>
+</main>
+
+<script type="module">
+  // 웰로그 커넥터의 허락 화면. Supabase Auth의 OAuth 서버가 authorization_id를 붙여 이 화면을 연다.
+  // 로그인한 사용자가 허락하면 Supabase가 돌려준 주소(Claude의 돌아갈 곳)로 보낸다.
+  // 여기에 든 열쇠는 앱에도 든 공개 키(sb_publishable_)뿐이다. 비밀번호는 Supabase에만 보내고 어디에도 두지 않는다.
+  // 이 화면은 supabase/consent/index.html이고, 같은 파일을 /oauth/consent/(내 기록)와 /dev/oauth/consent/(시험 서버)에 둔다.
+  import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
+
+  const projects = {
+    personal: { url: 'https://xzggcbtkxmryjxrnftqu.supabase.co', key: 'sb_publishable_zHezqB_EsCOOnbdm54H-sQ_sKqni52d' },
+    demo: { url: 'https://kwqxmlvmqqbhudnxdpml.supabase.co', key: 'sb_publishable_soaxXbH-45DCRNmrYhf3CA_S4jsI6GI' },
+  };
+  const space = /\/dev\//.test(location.pathname) ? 'demo' : 'personal';
+  const project = projects[space];
+  const supabase = createClient(project.url, project.key, {
+    auth: { storageKey: `welllog-connect-${space}`, persistSession: true, detectSessionInUrl: false },
+  });
+  const id = new URLSearchParams(location.search).get('authorization_id');
+  const $ = (name) => document.getElementById(name);
+
+  function show(name) {
+    for (const section of ['wait', 'login', 'consent', 'stop']) $(section).hidden = section !== name;
+  }
+  function stop(title, text) {
+    $('stop-title').textContent = title;
+    $('stop-text').textContent = text;
+    show('stop');
+  }
+  // 이 화면에서 로그인한 것만 끝낸다(scope local). 폰의 앱은 로그인된 채로 둔다.
+  const leave = () => supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+  async function go(url) {
+    await leave();
+    location.replace(url);
+  }
+
+  async function ask() {
+    show('wait');
+    const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(id);
+    if (error || !data) {
+      const gone = error && (error.status === 404 || error.status === 400);
+      return stop(
+        '연결할 수 없어요',
+        gone ? '연결 요청이 끝났거나 맞지 않아요. Claude에서 다시 연결해 주세요.' : '잠시 뒤에 Claude에서 다시 연결해 주세요.',
+      );
+    }
+    if (!('authorization_id' in data)) return go(data.redirect_url);
+    $('consent-who').textContent = `${data.client?.name || 'Claude'}에서 연결을 청했어요.`;
+    $('account').textContent = data.user?.email || '';
+    show('consent');
+  }
+
+  async function decide(approve) {
+    $('approve').disabled = $('deny').disabled = true;
+    $('consent-problem').textContent = '';
+    const { data, error } = approve
+      ? await supabase.auth.oauth.approveAuthorization(id, { skipBrowserRedirect: true })
+      : await supabase.auth.oauth.denyAuthorization(id, { skipBrowserRedirect: true });
+    if (error || !data?.redirect_url) {
+      $('approve').disabled = $('deny').disabled = false;
+      $('consent-problem').textContent = '처리하지 못했어요. 다시 눌러 주세요.';
+      return;
+    }
+    go(data.redirect_url);
+  }
+
+  $('login-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = event.submitter;
+    button.disabled = true;
+    $('login-problem').textContent = '';
+    const { error } = await supabase.auth.signInWithPassword({
+      email: $('email').value.trim(),
+      password: $('password').value,
+    });
+    $('password').value = '';
+    button.disabled = false;
+    if (error) {
+      $('login-problem').textContent =
+        error.status === 400 ? '이메일이나 비밀번호가 맞지 않아요.' : '로그인하지 못했어요. 잠시 뒤에 다시 해 주세요.';
+      return;
+    }
+    ask();
+  });
+  $('approve').addEventListener('click', () => decide(true));
+  $('deny').addEventListener('click', () => decide(false));
+  $('switch').addEventListener('click', async () => {
+    await leave();
+    show('login');
+  });
+
+  (async () => {
+    if (!id) return stop('Claude에서 시작해 주세요', 'Claude 앱의 커넥터 설정에서 웰로그를 연결하면 이 화면이 열려요.');
+    const { data } = await supabase.auth.getSession();
+    if (data.session) ask();
+    else show('login');
+  })();
+</script>
+</body>
+</html>
